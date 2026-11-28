@@ -1,18 +1,27 @@
 using ICSharpCode.SharpZipLib.GZip;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using System;
 using System.Buffers;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 
 namespace EDDiscoverySystemsDB;
 
-public class SystemsDB(int estsyscount)
+public class SystemsDB
 {
+    private readonly SystemsDBSettings _settings;
+
+    private readonly ILogger _logger;
+
+    private readonly IHttpClientFactory _httpClientFactory;
+
     public string BasePath { get; set; } = ".";
 
     private static readonly HashSet<string> _surveys = new(StringComparer.OrdinalIgnoreCase)
@@ -149,9 +158,9 @@ public class SystemsDB(int estsyscount)
 
     private readonly Dictionary<long, string> _origNames = [];
 
-    private readonly Dictionary<long, SystemEntry> _systems = new(estsyscount);
+    private readonly Dictionary<long, SystemEntry> _systems;
 
-    private readonly int _estimatedSystemsCount = estsyscount;
+    private readonly int _estimatedSystemsCount;
 
     private readonly HashSet<long> _permitSystems = [];
 
@@ -175,6 +184,36 @@ public class SystemsDB(int estsyscount)
         ["ExtendedBubble"] = "608,609,610,611,612,708,709,710,711,712,808,809,810,811,812,908,909,910,911,912,1008,1009,1010,1011,1012",
         ["BubbleColonia"] = "608,609,610,611,612,708,709,710,711,712,808,809,810,811,812,908,909,910,911,912,1008,1009,1010,1011,1012,1108,1109,1110,1207,1208,1209,1306,1307,1308,1405,1406,1407,1504,1505,1603,1604,1703"
     };
+
+    public SystemsDB(IOptions<SystemsDBSettings> options, ILogger<SystemsDB> logger, IHttpClientFactory httpClientFactory)
+    {
+        _settings = options.Value;
+        _logger = logger;
+        _httpClientFactory = httpClientFactory;
+        int estsyscount = GetEstimatedSystemsCount(_settings);
+        _systems = new(estsyscount);
+        _estimatedSystemsCount = estsyscount;
+    }
+
+    private static int GetEstimatedSystemsCount(SystemsDBSettings settings)
+    {
+        int baseCount = settings.EstimatedSystemCount;
+        int comprCount = baseCount;
+        var now = DateTimeOffset.UtcNow;
+
+        if (File.Exists(settings.SystemsFileName) && settings.EstimatedSystemRowCompressedSize is { } estRowComprSize)
+        {
+            long dumpsize = new FileInfo(settings.SystemsFileName).Length;
+            comprCount = (int)(dumpsize / estRowComprSize);
+        }
+
+        if (settings is { EstimatedSystemCountEpoch: { } epoch, EstimatedSystemsPerDay: { } perDay })
+        {
+            baseCount += (int)((now - epoch).TotalDays * perDay);
+        }
+
+        return Math.Max(baseCount, comprCount);
+    }
 
     private SqliteConnection CreateConnection(string selname)
     {
@@ -295,7 +334,7 @@ public class SystemsDB(int estsyscount)
         using var conn = CreateConnection("All");
         conn.Open();
 
-        Console.Error.WriteLine("Loading sectors");
+        _logger.LogInformation("Loading sectors");
         using (var cmd = conn.CreateCommand())
         {
             cmd.CommandText = "SELECT Id, Name, GridId FROM Sectors";
@@ -325,7 +364,7 @@ public class SystemsDB(int estsyscount)
             }
         }
 
-        Console.Error.WriteLine("Loading names");
+        _logger.LogInformation("Loading names");
         using (var cmd = conn.CreateCommand())
         {
             cmd.CommandText = "SELECT Id, Name FROM Names";
@@ -341,7 +380,7 @@ public class SystemsDB(int estsyscount)
 
         int num = 0;
 
-        Console.Error.WriteLine("Loading systems");
+        _logger.LogInformation("Loading systems");
         using (var cmd = conn.CreateCommand())
         {
             cmd.CommandText = "SELECT EdsmId, SectorId, NameId, X, Y, Z, Info FROM SystemTable";
@@ -379,9 +418,11 @@ public class SystemsDB(int estsyscount)
             }
         }
 
-        Console.Error.Write($" {num}\n");
+        Console.Error.WriteLine($" {num}");
 
-        Console.Error.WriteLine("Loading permit systems");
+        _logger.LogInformation("Loaded {num} systems", num);
+
+        _logger.LogInformation("Loading permit systems");
         using (var cmd = conn.CreateCommand())
         {
             cmd.CommandText = "SELECT edsmid FROM PermitSystems";
@@ -393,6 +434,8 @@ public class SystemsDB(int estsyscount)
                 _permitSystems.Add(rdr.GetInt64(0));
             }
         }
+
+        _logger.LogInformation("Loaded {num} permit systems", _permitSystems.Count);
     }
 
     private static bool TrySplitProcgenName(ReadOnlySpan<char> systemname, [NotNullWhen(true)] out string? sectorname, out int mid, out int n2, out int masscode, bool caseSensitive = true)
@@ -822,7 +865,9 @@ public class SystemsDB(int estsyscount)
 
         Console.Error.WriteLine($" {num} [{addsystems.Count} adds, {updsystems.Count} updates, {badsystems.Count} bad]");
 
-        Console.Error.WriteLine("Sorting new sectors");
+        _logger.LogInformation("Loaded {num} systems [{add} adds, {upd} updates, {bad} bad]", num, addsystems.Count, updsystems.Count, badsystems.Count);
+
+        _logger.LogInformation("Sorting new sectors");
 
         var newsectors =
             _sectorList
@@ -888,7 +933,7 @@ public class SystemsDB(int estsyscount)
 
         foreach (var selkvp in _selectors)
         {
-            Console.Error.WriteLine($"Saving database for selection {selkvp.Key}");
+            _logger.LogInformation("Saving database for selection {SelectionName}", selkvp.Key);
 
             HashSet<int> gridids;
 
@@ -900,7 +945,7 @@ public class SystemsDB(int estsyscount)
 
             var sysids = _systems.Values.Where(e => _sectorList.TryGetValue(e.SectorId, out var sector) && gridids.Contains(sector.GridId)).Select(e => e.SystemAddress).ToHashSet();
 
-            Console.Error.WriteLine("Saving sectors");
+            _logger.LogInformation("Saving sectors");
             using var conn = CreateConnection(selkvp.Key);
             conn.Open();
             using var txn = conn.BeginTransaction();
@@ -940,7 +985,8 @@ public class SystemsDB(int estsyscount)
                 }
             }
 
-            Console.Error.WriteLine("Saving names");
+            _logger.LogInformation("Saving names");
+
             using (var cmd = conn.CreateCommand())
             {
                 cmd.Transaction = txn;
@@ -991,7 +1037,8 @@ public class SystemsDB(int estsyscount)
                 cmd.ExecuteNonQuery();
             }
 
-            Console.Error.WriteLine("Adding systems");
+            _logger.LogInformation("Adding systems");
+
             using (var cmd = conn.CreateCommand())
             {
                 cmd.Transaction = txn;
@@ -1036,7 +1083,11 @@ public class SystemsDB(int estsyscount)
             }
 
             Console.Error.WriteLine($" {num}");
-            Console.Error.WriteLine("Updating systems");
+
+            _logger.LogInformation("Added {num} systems", num);
+
+            _logger.LogInformation("Updating systems");
+
             using (var cmd = conn.CreateCommand())
             {
                 cmd.Transaction = txn;
@@ -1082,7 +1133,11 @@ public class SystemsDB(int estsyscount)
             }
 
             Console.Error.WriteLine($" {num}");
-            Console.Error.WriteLine("Deleting systems");
+
+            _logger.LogInformation("Updated {num} systems", num);
+
+            _logger.LogInformation("Deleting systems");
+
             using (var cmd = conn.CreateCommand())
             {
                 cmd.Transaction = txn;
@@ -1116,7 +1171,11 @@ public class SystemsDB(int estsyscount)
             }
 
             Console.Error.WriteLine($" {num}");
-            Console.Error.WriteLine("Adding new permit systems");
+
+            _logger.LogInformation("Deleted {num} systems", num);
+
+            _logger.LogInformation("Adding new permit systems");
+
             using (var cmd = conn.CreateCommand())
             {
                 cmd.Transaction = txn;
@@ -1130,7 +1189,8 @@ public class SystemsDB(int estsyscount)
                 }
             }
 
-            Console.Error.WriteLine("Removing deleted permit systems");
+            _logger.LogInformation("Removing deleted permit systems");
+
             using (var cmd = conn.CreateCommand())
             {
                 cmd.Transaction = txn;
@@ -1144,7 +1204,7 @@ public class SystemsDB(int estsyscount)
                 }
             }
 
-            Console.Error.WriteLine("Creating indexes");
+            _logger.LogInformation("Creating indexes");
 
             using (var cmd = conn.CreateCommand())
             {
@@ -1190,8 +1250,43 @@ public class SystemsDB(int estsyscount)
                 cmd.ExecuteNonQuery();
             }
 
-            Console.Error.WriteLine("Committing");
+            _logger.LogInformation("Committing");
             txn.Commit();
+        }
+    }
+
+    public void Run()
+    {
+        string sysDumpPath = _settings.SystemsFileName ?? "systems.json.gz";
+        string? namesPath = _settings.NamesFileName;
+
+        if (!File.Exists(sysDumpPath) && _settings.SystemsURL != null)
+        {
+            _logger.LogInformation("Downloading systems dump from {url}", _settings.SystemsURL);
+            using var client = _httpClientFactory.CreateClient();
+            using var stream = client.GetStreamAsync(_settings.SystemsURL).GetAwaiter().GetResult();
+            using var fileStream = File.Create(sysDumpPath);
+            stream.CopyTo(fileStream);
+        }
+
+        if (!string.IsNullOrEmpty(namesPath) && File.Exists(namesPath))
+        {
+            LoadNames(namesPath);
+        }
+
+        _logger.LogInformation("Initializing DB");
+
+        Init();
+
+        _logger.LogInformation("Processing systems dump");
+
+        LoadSystems(sysDumpPath);
+
+        _logger.LogInformation("Done");
+
+        if (!string.IsNullOrEmpty(namesPath))
+        {
+            SaveNames(namesPath);
         }
     }
 }

@@ -1,43 +1,27 @@
-using System;
-using System.IO;
+using EDDiscoverySystemsDB;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
-namespace EDDiscoverySystemsDB
-{
-    class Program
-    {
-        static void Main(string[] args)
-        {
-            var sysDumpPath = args[1];
-            var aliasPath = args.Length >= 3 ? args[2] : null;
-            var namesPath = args.Length >= 4 ? args[3] : null;
-            int estsyscount = 120_000_000;
+var builder = Host.CreateApplicationBuilder();
 
-            if (File.Exists(sysDumpPath))
-            {
-                var dumpsize = new FileInfo(sysDumpPath).Length;
-                estsyscount = (int)(dumpsize / 30);
-            }
+builder.Configuration.AddJsonFile("appsettings.json", optional: true);
 
-            var sysdb = new SystemsDB(estsyscount)
-            {
-                BasePath = args[0]
-            };
+builder.Logging.AddConsole();
+builder.Logging.AddDebug();
 
-            if (!string.IsNullOrEmpty(namesPath) && File.Exists(namesPath))
-            {
-                sysdb.LoadNames(namesPath);
-            }
+builder.Services.AddHttpClient();
 
-            Console.Error.WriteLine("Initializing DB");
-            sysdb.Init();
-            Console.Error.WriteLine("Processing systems dump");
-            sysdb.LoadSystems(sysDumpPath);
-            Console.Error.WriteLine("Done");
+builder.Services.AddOptions<SystemsDBSettings>()
+    .Bind(builder.Configuration.GetSection("SystemsDB"))
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
 
-            if (!string.IsNullOrEmpty(namesPath))
-            {
-                sysdb.SaveNames(namesPath);
-            }
-        }
-    }
-}
+builder.Services.AddSingleton<SystemsDB>();
+
+using var host = builder.Build();
+
+var sysdb = host.Services.GetRequiredService<SystemsDB>();
+sysdb.Run();
+
