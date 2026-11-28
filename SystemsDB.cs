@@ -2,17 +2,15 @@
 using Microsoft.Data.Sqlite;
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
-using System.Globalization;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
-using System.Net;
 using System.Text;
 using System.Text.Json;
 
 namespace EDDiscoverySystemsDB
 {
-    public class SystemsDB
+    public class SystemsDB(int estsyscount)
     {
         public string BasePath { get; set; } = ".";
 
@@ -40,8 +38,8 @@ namespace EDDiscoverySystemsDB
             "UGCS"
         };
 
-        private static readonly int[] GridZ = new[]
-        {
+        private static readonly int[] GridZ =
+        [
              0,
              2,
              4,
@@ -67,10 +65,10 @@ namespace EDDiscoverySystemsDB
             59,
             64,
             69
-        };
+        ];
 
-        private static readonly int[] GridX = new[]
-        {
+        private static readonly int[] GridX =
+        [
              0,
              4,
              9,
@@ -90,7 +88,7 @@ namespace EDDiscoverySystemsDB
             29,
             34,
             39
-        };
+        ];
 
         private static readonly Dictionary<string, EDStar> SpanshToEDStar = new(StringComparer.OrdinalIgnoreCase)
         {
@@ -140,24 +138,24 @@ namespace EDDiscoverySystemsDB
             { "G (White-Yellow super giant) Star", EDStar.G_WhiteSuperGiant },
         };
 
-        private readonly Dictionary<(string, int), Sector> Sectors = new();
+        private readonly Dictionary<(string, int), Sector> Sectors = [];
         
-        private readonly Dictionary<int, Sector> SectorList = new();
+        private readonly Dictionary<int, Sector> SectorList = [];
 
         private readonly Dictionary<string, int> SectorNames = new(StringComparer.OrdinalIgnoreCase);
 
-        private readonly Dictionary<long, string> Names = new();
+        private readonly Dictionary<long, string> Names = [];
 
-        private readonly Dictionary<long, string> OrigNames = new();
+        private readonly Dictionary<long, string> OrigNames = [];
 
-        private readonly Dictionary<long, SystemEntry> Systems;
+        private readonly Dictionary<long, SystemEntry> Systems = new(estsyscount);
 
-        private readonly int EstimatedSystemsCount;
+        private readonly int EstimatedSystemsCount = estsyscount;
 
-        private readonly HashSet<long> PermitSystems = new();
+        private readonly HashSet<long> PermitSystems = [];
 
-        private readonly HashSet<long> ExcludeSystems = new()
-        {
+        private readonly HashSet<long> ExcludeSystems =
+        [
             349203072180, // SingleLightTest
             353498039476, // BinaryLightTest
             357793006772, // BinaryLightTest B
@@ -167,7 +165,7 @@ namespace EDDiscoverySystemsDB
             9704579273426, // TestRender
             7780433957586, // Training
             8055311864530 // Destination
-        };
+        ];
 
         private static readonly Dictionary<string, string> Selectors = new()
         {
@@ -176,12 +174,6 @@ namespace EDDiscoverySystemsDB
             ["ExtendedBubble"] = "608,609,610,611,612,708,709,710,711,712,808,809,810,811,812,908,909,910,911,912,1008,1009,1010,1011,1012",
             ["BubbleColonia"] = "608,609,610,611,612,708,709,710,711,712,808,809,810,811,812,908,909,910,911,912,1008,1009,1010,1011,1012,1108,1109,1110,1207,1208,1209,1306,1307,1308,1405,1406,1407,1504,1505,1603,1604,1703"
         };
-
-        public SystemsDB(int estsyscount)
-        {
-            Systems = new(estsyscount);
-            EstimatedSystemsCount = estsyscount;
-        }
 
         private SqliteConnection CreateConnection(string selname)
         {
@@ -310,12 +302,11 @@ namespace EDDiscoverySystemsDB
 
                 while (rdr.Read())
                 {
-                    var sector = new Sector
-                    {
-                        Id = rdr.GetInt32(0),
-                        Name = rdr.GetString(1),
-                        GridId = rdr.GetInt32(2)
-                    };
+                    var sector = new Sector(
+                        rdr.GetInt32(0),
+                        rdr.GetString(1),
+                        rdr.GetInt32(2)
+                    );
 
                     Sectors[(sector.Name.ToLowerInvariant(), sector.GridId)] = sector;
                     SectorList[sector.Id] = sector;
@@ -403,9 +394,11 @@ namespace EDDiscoverySystemsDB
             }
         }
 
-        private bool SplitProcgenName(string systemname, out string regionname, out int mid, out int n2, out int masscode)
+        private static bool TrySplitProcgenName(ReadOnlySpan<char> systemname, [NotNullWhen(true)] out string? sectorname, out int mid, out int n2, out int masscode, bool caseSensitive = true)
         {
-            if (string.IsNullOrWhiteSpace(systemname)) goto fail;
+            Func<char, bool> isLetterUpper = caseSensitive ? char.IsAsciiLetterUpper : char.IsAsciiLetter;
+            Func<char, char> toUpper = caseSensitive ? e => e : char.ToUpperInvariant;
+            Func<char, char> toLower = caseSensitive ? e => e : char.ToLowerInvariant;
 
             var sn = systemname;
 
@@ -413,11 +406,11 @@ namespace EDDiscoverySystemsDB
 
             if (i < 9) goto fail;                                   // a bc-d e0
 
-            if (sn[i] < '0' || sn[i] > '9') goto fail;              // cepheus dark region a sector xy-z a1-[0]
+            if (!char.IsAsciiDigit(sn[i])) goto fail;               // cepheus dark region a sector xy-z a1-[0]
 
             n2 = 0;
             int mult = 1;
-            while (i > 8 && sn[i] >= '0' && sn[i] <= '9')
+            while (i > 8 && char.IsAsciiDigit(sn[i]))
             {
                 n2 += (sn[i] - '0') * mult;
                 i--;
@@ -425,13 +418,13 @@ namespace EDDiscoverySystemsDB
             }
 
             mid = 0;
-            if (sn[i] == '-')                                          // cepheus dark region a sector xy-z a1[-]0
+            if (sn[i] == '-')                                       // cepheus dark region a sector xy-z a1[-]0
             {
                 i--;
 
                 int vend = i;
                 mult = 1;
-                while (i > 8 && sn[i] >= '0' && sn[i] <= '9')          // cepheus dark region a sector xy-z a[1]-0
+                while (i > 8 && char.IsAsciiDigit(sn[i]))           // cepheus dark region a sector xy-z a[1]-0
                 {
                     mid += (sn[i] - '0') * mult;
                     i--;
@@ -443,33 +436,34 @@ namespace EDDiscoverySystemsDB
 
             mid *= 26 * 26 * 26;
 
-            if (sn[i] < 'a' || sn[i] > 'h') goto fail;              // cepheus dark region a sector xy-z [a]1-0
-            masscode = (sn[i] - 'a');
+            masscode = toLower(sn[i]) - 'a';
+            if (masscode is < 0 or > 7) goto fail;                  // cepheus dark region a sector xy-z [a]1-0
             i--;
             if (sn[i] != ' ') goto fail;                            // cepheus dark region a sector xy-z[ ]a1-0
             i--;
-            if (sn[i] < 'A' || sn[i] > 'Z') goto fail;              // cepheus dark region a sector xy-[z] a1-0
-            mid += (sn[i] - 'A') * 26 * 26;
+            if (!isLetterUpper(sn[i])) goto fail;                   // cepheus dark region a sector xy-[z] a1-0
+            mid += (toUpper(sn[i]) - 'A') * 26 * 26;
             i--;
             if (sn[i] != '-') goto fail;                            // cepheus dark region a sector xy[-]z a1-0
             i--;
-            if (sn[i] < 'A' || sn[i] > 'Z') goto fail;              // cepheus dark region a sector x[y]-z a1-0
-            mid += (sn[i] - 'A') * 26;
+            if (!isLetterUpper(sn[i])) goto fail;                   // cepheus dark region a sector x[y]-z a1-0
+            mid += (toUpper(sn[i]) - 'A') * 26;
             i--;
-            if (sn[i] < 'A' || sn[i] > 'Z') goto fail;              // cepheus dark region a sector [x]y-z a1-0
-            mid += (sn[i] - 'A');
+            if (!isLetterUpper(sn[i])) goto fail;                   // cepheus dark region a sector [x]y-z a1-0
+            mid += toUpper(sn[i]) - 'A';
             i--;
             if (sn[i] != ' ') goto fail;                            // cepheus dark region a sector[ ]xy-z a1-0
-            regionname = systemname.Substring(0, i);                // [cepheus dark region a sector] xy-z a1-0
+            sectorname = new string(systemname[..i]);               // [cepheus dark region a sector] xy-z a1-0
             return true;
 
-            fail:
-            regionname = null;
+        fail:
+            sectorname = null;
             mid = 0;
             n2 = 0;
             masscode = 0;
             return false;
         }
+
 
         private long GetNameId(string name, long systemAddress)
         {
@@ -479,9 +473,9 @@ namespace EDDiscoverySystemsDB
 
         private void ProcessSystemName(ref SystemEntry system, string name)
         {
-            string sectorname = null;
+            string? sectorname = null;
 
-            if (SplitProcgenName(name, out var regionname, out int mid, out int n2, out int masscode))
+            if (TrySplitProcgenName(name, out var regionname, out int mid, out int n2, out int masscode))
             {
                 sectorname = regionname;
                 var l1 = mid % 26;
@@ -538,7 +532,7 @@ namespace EDDiscoverySystemsDB
                     id = 1;
                 }
 
-                sector = new Sector { Id = id, Name = sectorname, GridId = gridid };
+                sector = new Sector(id, sectorname, gridid);
                 SectorList[id] = sector;
                 Sectors[(sectorname.ToLowerInvariant(), gridid)] = sector;
             }
@@ -546,7 +540,7 @@ namespace EDDiscoverySystemsDB
             system = system with { SectorId = sector.Id };
         }
 
-        private (int x, int y, int z) GetCoords(ref Utf8JsonReader jrdr)
+        private static (int x, int y, int z) GetCoords(ref Utf8JsonReader jrdr)
         {
             int x = int.MinValue;
             int y = int.MinValue;
@@ -664,8 +658,8 @@ namespace EDDiscoverySystemsDB
                         throw new InvalidOperationException();
                     }
 
-                    string sysname = null;
-                    string mainStar = null;
+                    string? sysname = null;
+                    string? mainStar = null;
                     long sysaddr = 0;
                     int x = 0;
                     int y = 0;
@@ -683,70 +677,74 @@ namespace EDDiscoverySystemsDB
                             case ("id64", JsonTokenType.Number): sysaddr = jrdr.GetInt64(); break;
                             case ("name", JsonTokenType.String): sysname = jrdr.GetString(); break;
                             case ("coords", JsonTokenType.StartObject): (x, y, z) = GetCoords(ref jrdr); break;
-                            case ("date", JsonTokenType.String): date = DateTime.Parse(jrdr.GetString()); break;
-                            case ("updateTime", JsonTokenType.String): date = DateTime.Parse(jrdr.GetString()); break;
-                            case ("needsPermit", JsonTokenType.String): permit = jrdr.GetBoolean(); break;
+                            case ("date", JsonTokenType.String) when jrdr.GetString() is string dateStr: date = DateTime.Parse(dateStr); break;
+                            case ("updateTime", JsonTokenType.String) when jrdr.GetString() is string dateStr: date = DateTime.Parse(dateStr); break;
+                            case ("needsPermit", JsonTokenType.True or JsonTokenType.False): permit = jrdr.GetBoolean(); break;
                             case ("mainStar", JsonTokenType.String): mainStar = jrdr.GetString(); break;
                         }
                     }
 
-                    var system = new SystemEntry
+                    if (sysname != null)
                     {
-                        SystemAddress = sysaddr,
-                        X = x,
-                        Y = y,
-                        Z = z,
-                        Info = mainStar != null && SpanshToEDStar.TryGetValue(mainStar, out var edstar) ? (int)edstar : 0
-                    };
 
-                    if (date > lastdate)
-                    {
-                        lastdate = date;
-                    }
-
-                    var masscode = (int)(sysaddr & 7);
-                    var tmpaddr = sysaddr >> 3;
-                    var addrmult = 10 << masscode;
-                    var addrz = z - ((tmpaddr & (0x3fff >> masscode)) * addrmult - 24105) * 128;
-                    tmpaddr >>= 14 - masscode;
-                    var addry = y - ((tmpaddr & (0x1fff >> masscode)) * addrmult - 40985) * 128;
-                    tmpaddr >>= 13 - masscode;
-                    var addrx = x - ((tmpaddr & (0x3fff >> masscode)) * addrmult - 49985) * 128;
-
-                    if (ExcludeSystems.Contains(sysaddr))
-                    {
-                        badsystems.Add((system, sysname, permit, "Known test / training system"));
-                    }
-                    else if (x == 0 && y == 0 && z == 0 && sysaddr != 10477373803)
-                    {
-                        badsystems.Add((system, sysname, permit, "System other than Sol at 0 / 0 / 0"));
-                    }
-                    else if (addrz < 0 || addrz > addrmult * 128 || addry < 0 || addry > addrmult * 128 || addrx < 0 || addrx > addrmult * 128)
-                    {
-                        badsystems.Add((system, sysname, permit, "Coordinates outside boxel"));
-                    }
-                    else
-                    {
-                        if (permit && !PermitSystems.Contains(sysaddr))
+                        var system = new SystemEntry
                         {
-                            addPermits.Add(sysaddr);
-                        }
-                        else if (!permit && PermitSystems.Contains(sysaddr))
+                            SystemAddress = sysaddr,
+                            X = x,
+                            Y = y,
+                            Z = z,
+                            Info = mainStar != null && SpanshToEDStar.TryGetValue(mainStar, out var edstar) ? (int)edstar : 0
+                        };
+
+                        if (date > lastdate)
                         {
-                            delPermits.Add(sysaddr);
+                            lastdate = date;
                         }
 
-                        ProcessSystemName(ref system, sysname);
+                        var masscode = (int)(sysaddr & 7);
+                        var tmpaddr = sysaddr >> 3;
+                        var addrmult = 10 << masscode;
+                        var addrz = z - ((tmpaddr & (0x3fff >> masscode)) * addrmult - 24105) * 128;
+                        tmpaddr >>= 14 - masscode;
+                        var addry = y - ((tmpaddr & (0x1fff >> masscode)) * addrmult - 40985) * 128;
+                        tmpaddr >>= 13 - masscode;
+                        var addrx = x - ((tmpaddr & (0x3fff >> masscode)) * addrmult - 49985) * 128;
 
-                        if (!Systems.TryGetValue(system.SystemAddress, out var oldsys))
+                        if (ExcludeSystems.Contains(sysaddr))
                         {
-                            Systems[system.SystemAddress] = system;
-                            addsystems.Add(system);
+                            badsystems.Add((system, sysname, permit, "Known test / training system"));
                         }
-                        else if (system != oldsys)
+                        else if (x == 0 && y == 0 && z == 0 && sysaddr != 10477373803)
                         {
-                            Systems[system.SystemAddress] = system;
-                            updsystems.Add(system);
+                            badsystems.Add((system, sysname, permit, "System other than Sol at 0 / 0 / 0"));
+                        }
+                        else if (addrz < 0 || addrz > addrmult * 128 || addry < 0 || addry > addrmult * 128 || addrx < 0 || addrx > addrmult * 128)
+                        {
+                            badsystems.Add((system, sysname, permit, "Coordinates outside boxel"));
+                        }
+                        else
+                        {
+                            if (permit && !PermitSystems.Contains(sysaddr))
+                            {
+                                addPermits.Add(sysaddr);
+                            }
+                            else if (!permit && PermitSystems.Contains(sysaddr))
+                            {
+                                delPermits.Add(sysaddr);
+                            }
+
+                            ProcessSystemName(ref system, sysname);
+
+                            if (!Systems.TryGetValue(system.SystemAddress, out var oldsys))
+                            {
+                                Systems[system.SystemAddress] = system;
+                                addsystems.Add(system);
+                            }
+                            else if (system != oldsys)
+                            {
+                                Systems[system.SystemAddress] = system;
+                                updsystems.Add(system);
+                            }
                         }
                     }
                 }
@@ -790,7 +788,7 @@ namespace EDDiscoverySystemsDB
                     SectorNames[sector.Name] = nameid;
                 }
 
-                sector.Id = -(nameid * 10000 + sector.GridId);
+                sector = sector with { Id = -(nameid * 10000 + sector.GridId) };
                 sectormap[kvp.Key] = sector.Id;
                 SectorList[sector.Id] = sector;
             }
@@ -843,11 +841,11 @@ namespace EDDiscoverySystemsDB
 
                 if (grididlist.All(e => int.TryParse(e, out _)))
                 {
-                    gridids = grididlist.Select(e => int.Parse(e)).ToHashSet();
+                    gridids = [.. grididlist.Select(int.Parse)];
                 }
                 else
                 {
-                    gridids = SectorList.Values.Select(e => e.GridId).Distinct().ToHashSet();
+                    gridids = [.. SectorList.Values.Select(e => e.GridId).Distinct()];
                 }
 
                 var sysids = Systems.Values.Where(e => SectorList.TryGetValue(e.SectorId, out var sector) && gridids.Contains(sector.GridId)).Select(e => e.SystemAddress).ToHashSet();
