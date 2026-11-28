@@ -16,6 +16,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Include=".github\dependabot.yml" />
     <None Include=".github\workflows\codeql.yml" />
     <None Include=".github\workflows\docker-publish.yml" />
   </ItemGroup>
