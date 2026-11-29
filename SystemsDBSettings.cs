@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
+using Microsoft.Extensions.Options;
 
 namespace EDDiscoverySystemsDB;
 
@@ -25,11 +27,6 @@ public record class SystemsDBSettings
 
     public string? CompressionMethod { get; init; }
 
-    public bool UseSCP { get; init; }
-
-    public bool UseRsync { get; init; }
-
-    public string? CopyTo { get; init; }
-
-    public string[]? CopyExtraArguments { get; init; }
+    [ValidateEnumeratedItems]
+    public List<CopySettings> CopyTo { get; init; } = [];
 };

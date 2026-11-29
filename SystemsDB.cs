@@ -1415,46 +1415,49 @@ public class SystemsDB(IOptions<SystemsDBSettings> options, ILogger<SystemsDB> l
             }
         }
 
-        if (!string.IsNullOrEmpty(_settings.CopyTo))
+        foreach (var dest in _settings.CopyTo)
         {
-            if (_settings.UseSCP || _settings.UseRsync)
+            if (!string.IsNullOrEmpty(dest.Destination))
             {
-                var startInfo = new ProcessStartInfo
+                if (dest.UseSCP || dest.UseRsync)
                 {
-                    FileName = _settings.UseSCP ? "scp" : "rsync",
-                    RedirectStandardInput = false,
-                    RedirectStandardOutput = false,
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
-
-                if (_settings.CopyExtraArguments != null)
-                {
-                    foreach (string arg in _settings.CopyExtraArguments)
+                    var startInfo = new ProcessStartInfo
                     {
-                        startInfo.ArgumentList.Add(arg);
+                        FileName = dest.UseSCP ? "scp" : "rsync",
+                        RedirectStandardInput = false,
+                        RedirectStandardOutput = false,
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    };
+
+                    if (dest.CopyExtraArguments != null)
+                    {
+                        foreach (string arg in dest.CopyExtraArguments)
+                        {
+                            startInfo.ArgumentList.Add(arg);
+                        }
                     }
+
+                    foreach (string file in copyFiles)
+                    {
+                        startInfo.ArgumentList.Add(file);
+                    }
+
+                    startInfo.ArgumentList.Add(dest.Destination);
+
+                    _logger.LogInformation("Copying files to {dest} using {method}", dest.Destination, dest.UseSCP ? "scp" : "rsync");
+                    using var proc = Process.Start(startInfo) ?? throw new InvalidOperationException("Failed to start process");
+                    proc.WaitForExit();
                 }
-
-                foreach (string file in copyFiles)
+                else
                 {
-                    startInfo.ArgumentList.Add(file);
-                }
+                    _logger.LogInformation("Copying files to {dest}", dest.Destination);
 
-                startInfo.ArgumentList.Add(_settings.CopyTo);
-
-                _logger.LogInformation("Copying files to {dest} using {method}", _settings.CopyTo, _settings.UseSCP ? "scp" : "rsync");
-                using var proc = Process.Start(startInfo) ?? throw new InvalidOperationException("Failed to start process");
-                proc.WaitForExit();
-            }
-            else
-            {
-                _logger.LogInformation("Copying files to {dest}", _settings.CopyTo);
-
-                foreach (string file in copyFiles)
-                {
-                    string destfile = Path.Combine(_settings.CopyTo, Path.GetFileName(file));
-                    File.Copy(file, destfile, true);
+                    foreach (string file in copyFiles)
+                    {
+                        string destfile = Path.Combine(dest.Destination, Path.GetFileName(file));
+                        File.Copy(file, destfile, true);
+                    }
                 }
             }
         }
