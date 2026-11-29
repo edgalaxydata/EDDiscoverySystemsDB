@@ -16,15 +16,13 @@ using System.Text.Json;
 
 namespace EDDiscoverySystemsDB;
 
-public class SystemsDB
+public class SystemsDB(IOptions<SystemsDBSettings> options, ILogger<SystemsDB> logger, IHttpClientFactory httpClientFactory)
 {
-    private readonly SystemsDBSettings _settings;
+    private readonly SystemsDBSettings _settings = options.Value;
 
-    private readonly ILogger _logger;
+    private readonly ILogger _logger = logger;
 
-    private readonly IHttpClientFactory _httpClientFactory;
-
-    public string BasePath { get; set; } = ".";
+    private readonly IHttpClientFactory _httpClientFactory = httpClientFactory;
 
     private static readonly HashSet<string> _surveys = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -160,9 +158,9 @@ public class SystemsDB
 
     private readonly Dictionary<long, string> _origNames = [];
 
-    private readonly Dictionary<long, SystemEntry> _systems;
+    private readonly Dictionary<long, SystemEntry> _systems = [];
 
-    private readonly int _estimatedSystemsCount;
+    private readonly int _estimatedSystemsCount = GetEstimatedSystemsCount(options.Value);
 
     private readonly HashSet<long> _permitSystems = [];
 
@@ -186,16 +184,6 @@ public class SystemsDB
         ["ExtendedBubble"] = "608,609,610,611,612,708,709,710,711,712,808,809,810,811,812,908,909,910,911,912,1008,1009,1010,1011,1012",
         ["BubbleColonia"] = "608,609,610,611,612,708,709,710,711,712,808,809,810,811,812,908,909,910,911,912,1008,1009,1010,1011,1012,1108,1109,1110,1207,1208,1209,1306,1307,1308,1405,1406,1407,1504,1505,1603,1604,1703"
     };
-
-    public SystemsDB(IOptions<SystemsDBSettings> options, ILogger<SystemsDB> logger, IHttpClientFactory httpClientFactory)
-    {
-        _settings = options.Value;
-        _logger = logger;
-        _httpClientFactory = httpClientFactory;
-        int estsyscount = GetEstimatedSystemsCount(_settings);
-        _systems = new(estsyscount);
-        _estimatedSystemsCount = estsyscount;
-    }
 
     private static int GetEstimatedSystemsCount(SystemsDBSettings settings)
     {
@@ -221,7 +209,7 @@ public class SystemsDB
     {
         var csb = new SqliteConnectionStringBuilder
         {
-            DataSource = Path.Combine(BasePath, $"EDDSystem-{selname}.sqlite")
+            DataSource = Path.Combine(_settings.BasePath, $"EDDSystem-{selname}.sqlite")
         };
 
         return new SqliteConnection(csb.ToString());
@@ -229,6 +217,8 @@ public class SystemsDB
     
     public void Init()
     {
+        _systems.EnsureCapacity(_estimatedSystemsCount);
+
         foreach (string selname in _selectors.Keys)
         {
             Init(selname);
@@ -1265,7 +1255,12 @@ public class SystemsDB
 
     public void Run()
     {
-        string sysDumpPath = _settings.SystemsFileName ?? "systems.json.gz";
+        if (!Directory.Exists(_settings.BasePath))
+        {
+            Directory.CreateDirectory(_settings.BasePath);
+        }
+
+        string sysDumpPath = _settings.SystemsFileName ?? Path.Combine(_settings.BasePath, "systems.json.gz");
         string? namesPath = _settings.NamesFileName;
 
         if (!File.Exists(sysDumpPath) && _settings.SystemsURL != null)
