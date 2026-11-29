@@ -1297,8 +1297,6 @@ public class SystemsDB(IOptions<SystemsDBSettings> options, ILogger<SystemsDB> l
 
         string[] dbFiles = LoadSystems(sysDumpPath, estSysCount);
 
-        _logger.LogInformation("Done");
-
         SaveNames(namesPath);
 
         var copyFiles = new List<string>();
@@ -1460,5 +1458,7 @@ public class SystemsDB(IOptions<SystemsDBSettings> options, ILogger<SystemsDB> l
                 }
             }
         }
+
+        _logger.LogInformation("Done");
     }
 }
