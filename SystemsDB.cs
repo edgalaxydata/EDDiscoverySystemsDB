@@ -160,8 +160,6 @@ public class SystemsDB(IOptions<SystemsDBSettings> options, ILogger<SystemsDB> l
 
     private readonly Dictionary<long, SystemEntry> _systems = [];
 
-    private readonly int _estimatedSystemsCount = GetEstimatedSystemsCount(options.Value);
-
     private readonly HashSet<long> _permitSystems = [];
 
     private readonly HashSet<long> _excludeSystems =
@@ -185,15 +183,15 @@ public class SystemsDB(IOptions<SystemsDBSettings> options, ILogger<SystemsDB> l
         ["BubbleColonia"] = "608,609,610,611,612,708,709,710,711,712,808,809,810,811,812,908,909,910,911,912,1008,1009,1010,1011,1012,1108,1109,1110,1207,1208,1209,1306,1307,1308,1405,1406,1407,1504,1505,1603,1604,1703"
     };
 
-    private static int GetEstimatedSystemsCount(SystemsDBSettings settings)
+    private static int GetEstimatedSystemsCount(SystemsDBSettings settings, string sysDumpPath)
     {
         int baseCount = settings.EstimatedSystemCount;
         int comprCount = baseCount;
         var now = DateTimeOffset.UtcNow;
 
-        if (File.Exists(settings.SystemsFileName) && settings.EstimatedSystemRowCompressedSize is { } estRowComprSize)
+        if (File.Exists(sysDumpPath) && settings.EstimatedSystemRowCompressedSize is { } estRowComprSize)
         {
-            long dumpsize = new FileInfo(settings.SystemsFileName).Length;
+            long dumpsize = new FileInfo(sysDumpPath).Length;
             comprCount = (int)(dumpsize / estRowComprSize);
         }
 
@@ -215,9 +213,9 @@ public class SystemsDB(IOptions<SystemsDBSettings> options, ILogger<SystemsDB> l
         return new SqliteConnection(csb.ToString());
     }
     
-    public void Init()
+    public void Init(int estSysCount)
     {
-        _systems.EnsureCapacity(_estimatedSystemsCount);
+        _systems.EnsureCapacity(estSysCount);
 
         foreach (string selname in _selectors.Keys)
         {
@@ -665,9 +663,9 @@ public class SystemsDB(IOptions<SystemsDBSettings> options, ILogger<SystemsDB> l
         File.Move(csvpath + ".tmp", csvpath, true);
     }
 
-    public string[] LoadSystems(string gzpath)
+    public string[] LoadSystems(string gzpath, int estSysCount)
     {
-        var addsystems = new List<SystemEntry>(_estimatedSystemsCount - _systems.Count);
+        var addsystems = new List<SystemEntry>(estSysCount - _systems.Count);
         var updsystems = new List<SystemEntry>();
         var badsystems = new List<(SystemEntry System, string Name, bool NeedsPermit, string Reason)>();
         var addPermits = new HashSet<long>();
@@ -1260,11 +1258,23 @@ public class SystemsDB(IOptions<SystemsDBSettings> options, ILogger<SystemsDB> l
             Directory.CreateDirectory(_settings.BasePath);
         }
 
-        string sysDumpPath = _settings.SystemsFileName ?? Path.Combine(_settings.BasePath, "systems.json.gz");
-        string? namesPath = _settings.NamesFileName;
+        string sysDumpPath = _settings.SystemsFileName ?? "systems.json.gz";
+
+        if (!Path.IsPathRooted(sysDumpPath))
+        {
+            sysDumpPath = Path.Combine(_settings.BasePath, sysDumpPath);
+        }
+
+        string namesPath = _settings.NamesFileName ?? "EDDSystem-Names.csv";
+
+        if (!Path.IsPathRooted(namesPath))
+        {
+            namesPath = Path.Combine(_settings.BasePath, namesPath);
+        }
 
         if (!File.Exists(sysDumpPath) && _settings.SystemsURL != null)
         {
+            sysDumpPath = Path.Combine(_settings.BasePath, "systems.json.gz");
             _logger.LogInformation("Downloading systems dump from {url}", _settings.SystemsURL);
             using var client = _httpClientFactory.CreateClient();
             using var stream = client.GetStreamAsync(_settings.SystemsURL).GetAwaiter().GetResult();
@@ -1272,25 +1282,24 @@ public class SystemsDB(IOptions<SystemsDBSettings> options, ILogger<SystemsDB> l
             stream.CopyTo(fileStream);
         }
 
-        if (!string.IsNullOrEmpty(namesPath) && File.Exists(namesPath))
+        int estSysCount = GetEstimatedSystemsCount(_settings, sysDumpPath);
+
+        if (File.Exists(namesPath))
         {
             LoadNames(namesPath);
         }
 
         _logger.LogInformation("Initializing DB");
 
-        Init();
+        Init(estSysCount);
 
         _logger.LogInformation("Processing systems dump");
 
-        string[] dbFiles = LoadSystems(sysDumpPath);
+        string[] dbFiles = LoadSystems(sysDumpPath, estSysCount);
 
         _logger.LogInformation("Done");
 
-        if (!string.IsNullOrEmpty(namesPath))
-        {
-            SaveNames(namesPath);
-        }
+        SaveNames(namesPath);
 
         var copyFiles = new List<string>();
 
