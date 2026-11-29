@@ -22,4 +22,12 @@ public record class SystemsDBSettings
     public int? EstimatedSystemsPerDay { get; init; }
 
     public double? EstimatedSystemRowCompressedSize { get; init; }
+
+    public string? CompressionMethod { get; init; }
+
+    public bool UseSCP { get; init; }
+
+    public string? CopyTo { get; init; }
+
+    public string[]? SCPArguments { get; init; }
 };

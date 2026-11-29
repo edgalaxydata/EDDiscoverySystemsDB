@@ -2,14 +2,8 @@ using EDDiscoverySystemsDB;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
 
-var builder = Host.CreateApplicationBuilder();
-
-builder.Configuration.AddJsonFile("appsettings.json", optional: true);
-
-builder.Logging.AddConsole();
-builder.Logging.AddDebug();
+var builder = Host.CreateApplicationBuilder(args);
 
 builder.Services.AddHttpClient();
 

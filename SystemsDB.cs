@@ -1,3 +1,4 @@
+using ICSharpCode.SharpZipLib.BZip2;
 using ICSharpCode.SharpZipLib.GZip;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
@@ -5,6 +6,7 @@ using Microsoft.Extensions.Options;
 using System;
 using System.Buffers;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
@@ -673,7 +675,7 @@ public class SystemsDB
         File.Move(csvpath + ".tmp", csvpath, true);
     }
 
-    public void LoadSystems(string gzpath)
+    public string[] LoadSystems(string gzpath)
     {
         var addsystems = new List<SystemEntry>(_estimatedSystemsCount - _systems.Count);
         var updsystems = new List<SystemEntry>();
@@ -930,6 +932,8 @@ public class SystemsDB
         {
             _systems[system.SystemAddress] = system;
         }
+
+        var dbFiles = new List<string>();
 
         foreach (var selkvp in _selectors)
         {
@@ -1252,7 +1256,11 @@ public class SystemsDB
 
             _logger.LogInformation("Committing");
             txn.Commit();
+
+            dbFiles.Add(conn.DataSource);
         }
+
+        return [.. dbFiles];
     }
 
     public void Run()
@@ -1280,13 +1288,173 @@ public class SystemsDB
 
         _logger.LogInformation("Processing systems dump");
 
-        LoadSystems(sysDumpPath);
+        string[] dbFiles = LoadSystems(sysDumpPath);
 
         _logger.LogInformation("Done");
 
         if (!string.IsNullOrEmpty(namesPath))
         {
             SaveNames(namesPath);
+        }
+
+        var copyFiles = new List<string>();
+
+        foreach (string dbFile in dbFiles)
+        {
+            switch (_settings.CompressionMethod)
+            {
+                case null or "":
+                    copyFiles.Add(dbFile);
+                    break;
+
+                case "gz" or "gzip":
+                    _logger.LogInformation("Compressing {dbfile} to {dbfile}.gz", dbFile, dbFile);
+
+                    using (var input = File.Open(dbFile, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    {
+                        using var output = File.Open(dbFile + ".gz.tmp", FileMode.OpenOrCreate, FileAccess.Write, FileShare.Read);
+                        output.SetLength(0);
+                        using var gzip = new GZipOutputStream(output);
+                        input.CopyTo(gzip);
+                    }
+
+                    File.Move(dbFile + ".gz.tmp", dbFile + ".gz", true);
+                    copyFiles.Add(dbFile + ".gz");
+                    break;
+
+                case "bz2" or "bzip2":
+                    _logger.LogInformation("Compressing {dbfile} to {dbfile}.bz2", dbFile, dbFile);
+
+                    using (var input = File.Open(dbFile, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    {
+                        using var output = File.Open(dbFile + ".bz2.tmp", FileMode.OpenOrCreate, FileAccess.Write, FileShare.Read);
+                        output.SetLength(0);
+                        using var bzip2 = new BZip2OutputStream(output);
+                        input.CopyTo(bzip2);
+                    }
+
+                    File.Move(dbFile + ".bz2.tmp", dbFile + ".bz2", true);
+                    copyFiles.Add(dbFile + ".bz2");
+                    break;
+
+                case "xz" or "xzip":
+                    _logger.LogInformation("Compressing {dbfile} to {dbfile}.xz", dbFile, dbFile);
+
+                    using (var output = File.Open(dbFile + ".xz.tmp", FileMode.OpenOrCreate, FileAccess.Write, FileShare.Read))
+                    {
+                        var startInfo = new ProcessStartInfo
+                        {
+                            FileName = "xz",
+                            ArgumentList = { "--compress", "--keep", "--stdout", "--force", dbFile },
+                            RedirectStandardInput = false,
+                            RedirectStandardOutput = true,
+                            UseShellExecute = false,
+                            CreateNoWindow = true
+                        };
+
+                        using var proc = Process.Start(startInfo) ?? throw new InvalidOperationException("Failed to start xz process");
+                        proc.StandardOutput.BaseStream.CopyTo(output);
+                        proc.WaitForExit();
+                    }
+
+                    File.Move(dbFile + ".xz.tmp", dbFile + ".xz", true);
+                    copyFiles.Add(dbFile + ".xz");
+
+                    break;
+
+                case "lzma":
+                    _logger.LogInformation("Compressing {dbfile} to {dbfile}.lzma", dbFile, dbFile);
+
+                    using (var output = File.Open(dbFile + ".lzma.tmp", FileMode.OpenOrCreate, FileAccess.Write, FileShare.Read))
+                    {
+                        var startInfo = new ProcessStartInfo
+                        {
+                            FileName = "lzma",
+                            ArgumentList = { "--compress", "--keep", "--stdout", "--force", dbFile },
+                            RedirectStandardInput = false,
+                            RedirectStandardOutput = true,
+                            UseShellExecute = false,
+                            CreateNoWindow = true
+                        };
+
+                        using var proc = Process.Start(startInfo) ?? throw new InvalidOperationException("Failed to start lzma process");
+                        proc.StandardOutput.BaseStream.CopyTo(output);
+                        proc.WaitForExit();
+                    }
+
+                    File.Move(dbFile + ".lzma.tmp", dbFile + ".lzma", true);
+                    copyFiles.Add(dbFile + ".lzma");
+
+                    break;
+
+                case "7z" or "7zip":
+                {
+                    _logger.LogInformation("Compressing {dbfile} to {dbfile}.7z", dbFile, dbFile);
+
+                    var startInfo = new ProcessStartInfo
+                    {
+                        FileName = "7z",
+                        ArgumentList = { "a", "-t7z", "-bd", "-y", dbFile + ".7z.tmp", dbFile },
+                        RedirectStandardInput = false,
+                        RedirectStandardOutput = false,
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    };
+
+                    using (var proc = Process.Start(startInfo) ?? throw new InvalidOperationException("Failed to start 7z process"))
+                    {
+                        proc.WaitForExit();
+                    }
+
+                    File.Move(dbFile + ".7z.tmp", dbFile + ".7z", true);
+                    copyFiles.Add(dbFile + ".7z");
+                    break;
+                }
+            }
+        }
+
+        if (!string.IsNullOrEmpty(_settings.CopyTo))
+        {
+            if (_settings.UseSCP)
+            {
+                var startInfo = new ProcessStartInfo
+                {
+                    FileName = "scp",
+                    RedirectStandardInput = false,
+                    RedirectStandardOutput = false,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+
+                if (_settings.SCPArguments != null)
+                {
+                    foreach (string arg in _settings.SCPArguments)
+                    {
+                        startInfo.ArgumentList.Add(arg);
+                    }
+                }
+
+                foreach (string file in copyFiles)
+                {
+                    startInfo.ArgumentList.Add(file);
+                }
+
+                startInfo.ArgumentList.Add(_settings.CopyTo);
+
+                _logger.LogInformation("Copying files to {dest} using SCP", _settings.CopyTo);
+                using var proc = Process.Start(startInfo) ?? throw new InvalidOperationException("Failed to start scp process");
+                proc.WaitForExit();
+            }
+            else
+            {
+                _logger.LogInformation("Copying files to {dest}", _settings.CopyTo);
+
+                foreach (string file in copyFiles)
+                {
+                    string destfile = Path.Combine(_settings.CopyTo, Path.GetFileName(file));
+                    File.Copy(file, destfile, true);
+                }
+            }
         }
     }
 }
