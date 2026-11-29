@@ -2,7 +2,7 @@
 
 # This stage is used when running from VS in fast mode (Default for Debug configuration)
 FROM mcr.microsoft.com/dotnet/runtime:10.0 AS base
-RUN apt update && apt install -y --no-install-recommends bzip2 xz-utils 7zip openssh-client && rm -rf /var/lib/apt/lists/*
+RUN apt update && apt install -y --no-install-recommends bzip2 xz-utils 7zip openssh-client rsync && rm -rf /var/lib/apt/lists/*
 USER $APP_UID
 WORKDIR /app
 

@@ -1419,20 +1419,20 @@ public class SystemsDB(IOptions<SystemsDBSettings> options, ILogger<SystemsDB> l
 
         if (!string.IsNullOrEmpty(_settings.CopyTo))
         {
-            if (_settings.UseSCP)
+            if (_settings.UseSCP || _settings.UseRsync)
             {
                 var startInfo = new ProcessStartInfo
                 {
-                    FileName = "scp",
+                    FileName = _settings.UseSCP ? "scp" : "rsync",
                     RedirectStandardInput = false,
                     RedirectStandardOutput = false,
                     UseShellExecute = false,
                     CreateNoWindow = true
                 };
 
-                if (_settings.SCPArguments != null)
+                if (_settings.CopyExtraArguments != null)
                 {
-                    foreach (string arg in _settings.SCPArguments)
+                    foreach (string arg in _settings.CopyExtraArguments)
                     {
                         startInfo.ArgumentList.Add(arg);
                     }
@@ -1445,8 +1445,8 @@ public class SystemsDB(IOptions<SystemsDBSettings> options, ILogger<SystemsDB> l
 
                 startInfo.ArgumentList.Add(_settings.CopyTo);
 
-                _logger.LogInformation("Copying files to {dest} using SCP", _settings.CopyTo);
-                using var proc = Process.Start(startInfo) ?? throw new InvalidOperationException("Failed to start scp process");
+                _logger.LogInformation("Copying files to {dest} using {method}", _settings.CopyTo, _settings.UseSCP ? "scp" : "rsync");
+                using var proc = Process.Start(startInfo) ?? throw new InvalidOperationException("Failed to start process");
                 proc.WaitForExit();
             }
             else

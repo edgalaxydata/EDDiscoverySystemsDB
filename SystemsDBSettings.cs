@@ -27,7 +27,9 @@ public record class SystemsDBSettings
 
     public bool UseSCP { get; init; }
 
+    public bool UseRsync { get; init; }
+
     public string? CopyTo { get; init; }
 
-    public string[]? SCPArguments { get; init; }
+    public string[]? CopyExtraArguments { get; init; }
 };
